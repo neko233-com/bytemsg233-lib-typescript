@@ -1,0 +1,47 @@
+{
+  "name": "bytemsg233-lib-typescript",
+  "version": "0.1.0",
+  "description": "TypeScript/JavaScript runtime for bytemsg233 with .d.ts support for web and frontend integration.",
+  "type": "module",
+  "main": "./src/index.js",
+  "module": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "keywords": [
+    "bytemsg233",
+    "serialization",
+    "frontend",
+    "web",
+    "typescript",
+    "javascript",
+    "binary"
+  ],
+  "author": "neko233-com",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/neko233-com/bytemsg233-lib-typescript.git"
+  },
+  "bugs": {
+    "url": "https://github.com/neko233-com/bytemsg233-lib-typescript/issues"
+  },
+  "homepage": "https://github.com/neko233-com/bytemsg233-lib-typescript#readme",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

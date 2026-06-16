@@ -1,0 +1,474 @@
+export const WIRE_TYPE = Object.freeze({
+  VARINT: 0,
+  LENGTH_DELIMITED: 2
+});
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+
+function isFiniteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function toUnsignedBigInt(value, label = "value") {
+  if (typeof value === "bigint") {
+    if (value < 0n) throw new RangeError(`${label} must be >= 0.`);
+    return value;
+  }
+
+  if (!isFiniteNumber(value) || !Number.isInteger(value)) {
+    throw new TypeError(`${label} must be an integer number or bigint.`);
+  }
+  if (value < 0) {
+    throw new RangeError(`${label} must be >= 0.`);
+  }
+  return BigInt(value);
+}
+
+function toSignedBigInt(value, label = "value") {
+  if (typeof value === "bigint") {
+    return value;
+  }
+
+  if (!isFiniteNumber(value) || !Number.isInteger(value)) {
+    throw new TypeError(`${label} must be an integer number or bigint.`);
+  }
+  return BigInt(value);
+}
+
+function ensureUint8Array(value, label = "value") {
+  if (value instanceof Uint8Array) {
+    return value;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  if (value instanceof ArrayBuffer) {
+    return new Uint8Array(value);
+  }
+  throw new TypeError(`${label} must be Uint8Array or ArrayBuffer.`);
+}
+
+function bigIntToSafeNumber(value, label = "value") {
+  if (value > MAX_SAFE_BIGINT) {
+    throw new RangeError(`${label} exceeds Number.MAX_SAFE_INTEGER; use bigint APIs instead.`);
+  }
+  return Number(value);
+}
+
+function normalizeEntries(input) {
+  if (input instanceof Map) {
+    return Array.from(input.entries());
+  }
+  if (Array.isArray(input)) {
+    return input;
+  }
+  if (input && typeof input === "object") {
+    return Object.entries(input);
+  }
+  throw new TypeError("Map field expects a Map, entry array, or plain object.");
+}
+
+export function encodeUtf8(value) {
+  return textEncoder.encode(value);
+}
+
+export function decodeUtf8(value) {
+  return textDecoder.decode(ensureUint8Array(value, "value"));
+}
+
+export function encodeVarint(value) {
+  let current = toUnsignedBigInt(value);
+  const bytes = [];
+
+  while (current >= 0x80n) {
+    bytes.push(Number((current & 0x7fn) | 0x80n));
+    current >>= 7n;
+  }
+  bytes.push(Number(current));
+
+  return Uint8Array.from(bytes);
+}
+
+export function decodeVarint(value, offset = 0) {
+  const bytes = ensureUint8Array(value, "value");
+  let currentOffset = offset;
+  let shift = 0n;
+  let result = 0n;
+
+  while (currentOffset < bytes.length) {
+    const current = BigInt(bytes[currentOffset]);
+    result |= (current & 0x7fn) << shift;
+    currentOffset += 1;
+
+    if ((current & 0x80n) === 0n) {
+      return { value: result, offset: currentOffset };
+    }
+
+    shift += 7n;
+  }
+
+  throw new RangeError("Unexpected end of buffer while decoding varint.");
+}
+
+export function zigzagEncode(value) {
+  const input = toSignedBigInt(value);
+  return input >= 0n ? input << 1n : ((-input) << 1n) - 1n;
+}
+
+export function zigzagDecode(value) {
+  const input = toUnsignedBigInt(value);
+  return (input & 1n) === 0n ? input >> 1n : -((input + 1n) >> 1n);
+}
+
+export function encodeFieldHeader(tag, wireType) {
+  if (!Number.isInteger(tag) || tag <= 0) {
+    throw new RangeError("tag must be a positive integer.");
+  }
+  if (!Number.isInteger(wireType) || wireType < 0) {
+    throw new RangeError("wireType must be a non-negative integer.");
+  }
+  return encodeVarint((BigInt(tag) << 3n) | BigInt(wireType));
+}
+
+export function concatBytes(...parts) {
+  const normalized = parts.flat().filter(Boolean).map((part) => ensureUint8Array(part, "part"));
+  const total = normalized.reduce((sum, part) => sum + part.length, 0);
+  const output = new Uint8Array(total);
+
+  let offset = 0;
+  for (const part of normalized) {
+    output.set(part, offset);
+    offset += part.length;
+  }
+
+  return output;
+}
+
+export class ByteMsgWriter {
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    this._chunks = [];
+    this._length = 0;
+    return this;
+  }
+
+  get length() {
+    return this._length;
+  }
+
+  writeRaw(value) {
+    const bytes = ensureUint8Array(value, "value");
+    if (bytes.length === 0) return this;
+    this._chunks.push(bytes);
+    this._length += bytes.length;
+    return this;
+  }
+
+  writeVarint(value) {
+    return this.writeRaw(encodeVarint(value));
+  }
+
+  writeUint(value) {
+    return this.writeVarint(value);
+  }
+
+  writeZigZag(value) {
+    return this.writeVarint(zigzagEncode(value));
+  }
+
+  writeBool(value) {
+    return this.writeVarint(value ? 1 : 0);
+  }
+
+  writeEnum(value) {
+    return this.writeVarint(value);
+  }
+
+  writeString(value) {
+    const bytes = encodeUtf8(value);
+    this.writeVarint(bytes.length);
+    return this.writeRaw(bytes);
+  }
+
+  writeBytes(value) {
+    const bytes = ensureUint8Array(value, "value");
+    this.writeVarint(bytes.length);
+    return this.writeRaw(bytes);
+  }
+
+  writeFieldHeader(tag, wireType) {
+    return this.writeRaw(encodeFieldHeader(tag, wireType));
+  }
+
+  writeVarintField(tag, value) {
+    this.writeFieldHeader(tag, WIRE_TYPE.VARINT);
+    return this.writeVarint(value);
+  }
+
+  writeUintField(tag, value) {
+    return this.writeVarintField(tag, value);
+  }
+
+  writeZigZagField(tag, value) {
+    this.writeFieldHeader(tag, WIRE_TYPE.VARINT);
+    return this.writeZigZag(value);
+  }
+
+  writeBoolField(tag, value) {
+    this.writeFieldHeader(tag, WIRE_TYPE.VARINT);
+    return this.writeBool(value);
+  }
+
+  writeEnumField(tag, value) {
+    this.writeFieldHeader(tag, WIRE_TYPE.VARINT);
+    return this.writeEnum(value);
+  }
+
+  writeStringField(tag, value) {
+    this.writeFieldHeader(tag, WIRE_TYPE.LENGTH_DELIMITED);
+    return this.writeString(value);
+  }
+
+  writeBytesField(tag, value) {
+    this.writeFieldHeader(tag, WIRE_TYPE.LENGTH_DELIMITED);
+    return this.writeBytes(value);
+  }
+
+  writeMessage(encode) {
+    const nested = new ByteMsgWriter();
+    encode(nested);
+    const bytes = nested.finish();
+    this.writeVarint(bytes.length);
+    return this.writeRaw(bytes);
+  }
+
+  writeMessageField(tag, encode) {
+    this.writeFieldHeader(tag, WIRE_TYPE.LENGTH_DELIMITED);
+    return this.writeMessage(encode);
+  }
+
+  writeListField(tag, values, writeItem) {
+    if (!Array.isArray(values) || values.length === 0) {
+      return this;
+    }
+
+    return this.writeMessageField(tag, (writer) => {
+      writer.writeVarint(values.length);
+      for (const value of values) {
+        writeItem(writer, value);
+      }
+    });
+  }
+
+  writeMapField(tag, values, writeKey, writeValue) {
+    const entries = normalizeEntries(values);
+    if (entries.length === 0) {
+      return this;
+    }
+
+    return this.writeMessageField(tag, (writer) => {
+      writer.writeVarint(entries.length);
+      for (const [key, value] of entries) {
+        writeKey(writer, key);
+        writeValue(writer, value);
+      }
+    });
+  }
+
+  finish() {
+    return concatBytes(this._chunks);
+  }
+}
+
+export class ByteMsgReader {
+  constructor(value) {
+    this._bytes = ensureUint8Array(value, "value");
+    this._offset = 0;
+  }
+
+  get offset() {
+    return this._offset;
+  }
+
+  get length() {
+    return this._bytes.length;
+  }
+
+  eof() {
+    return this._offset >= this._bytes.length;
+  }
+
+  remaining() {
+    return this._bytes.length - this._offset;
+  }
+
+  readByte() {
+    if (this.eof()) {
+      throw new RangeError("Unexpected end of buffer.");
+    }
+    const value = this._bytes[this._offset];
+    this._offset += 1;
+    return value;
+  }
+
+  readVarint() {
+    const result = decodeVarint(this._bytes, this._offset);
+    this._offset = result.offset;
+    return result.value;
+  }
+
+  readVarintNumber() {
+    return bigIntToSafeNumber(this.readVarint(), "varint");
+  }
+
+  readZigZag() {
+    return zigzagDecode(this.readVarint());
+  }
+
+  readZigZagNumber() {
+    return Number(this.readZigZag());
+  }
+
+  readBool() {
+    return this.readVarint() !== 0n;
+  }
+
+  readBytes() {
+    const length = this.readVarintNumber();
+    const end = this._offset + length;
+    if (end > this._bytes.length) {
+      throw new RangeError("Unexpected end of buffer while reading bytes.");
+    }
+    const value = this._bytes.slice(this._offset, end);
+    this._offset = end;
+    return value;
+  }
+
+  readString() {
+    return decodeUtf8(this.readBytes());
+  }
+
+  readFieldHeader() {
+    const raw = this.readVarintNumber();
+    return {
+      tag: raw >> 3,
+      wireType: raw & 0x7
+    };
+  }
+
+  readSubReader() {
+    return new ByteMsgReader(this.readBytes());
+  }
+
+  readMessage(readValue) {
+    const nested = this.readSubReader();
+    return readValue(nested);
+  }
+
+  readList(readItem) {
+    const nested = this.readSubReader();
+    const count = nested.readVarintNumber();
+    const values = [];
+    for (let index = 0; index < count; index += 1) {
+      values.push(readItem(nested, index));
+    }
+    return values;
+  }
+
+  readMap(readKey, readValue) {
+    const nested = this.readSubReader();
+    const count = nested.readVarintNumber();
+    const values = new Map();
+    for (let index = 0; index < count; index += 1) {
+      values.set(readKey(nested, index), readValue(nested, index));
+    }
+    return values;
+  }
+
+  skipField(wireType) {
+    switch (wireType) {
+      case WIRE_TYPE.VARINT:
+        this.readVarint();
+        return this;
+      case WIRE_TYPE.LENGTH_DELIMITED:
+        this.readBytes();
+        return this;
+      default:
+        throw new RangeError(`Unsupported wire type: ${wireType}`);
+    }
+  }
+}
+
+export class ByteMsgPool {
+  constructor(factory) {
+    if (typeof factory !== "function") {
+      throw new TypeError("ByteMsgPool requires a factory function.");
+    }
+    this._factory = factory;
+    this._items = [];
+  }
+
+  acquire(seed) {
+    const item = this._items.pop() ?? this._factory();
+    if (seed && typeof seed === "object") {
+      Object.assign(item, seed);
+    }
+    return item;
+  }
+
+  release(item) {
+    if (!item) {
+      return;
+    }
+    if (typeof item.reset === "function") {
+      item.reset();
+    }
+    this._items.push(item);
+  }
+
+  size() {
+    return this._items.length;
+  }
+}
+
+export function createEnumCodec(enumLike, options = {}) {
+  const name = options.name ?? "Enum";
+  const values = new Map();
+  const names = new Map();
+
+  for (const [key, rawValue] of Object.entries(enumLike)) {
+    if (/^\d+$/.test(key)) {
+      continue;
+    }
+    if (typeof rawValue !== "number" && typeof rawValue !== "bigint") {
+      continue;
+    }
+    const normalized = typeof rawValue === "bigint" ? rawValue : BigInt(rawValue);
+    values.set(normalized, rawValue);
+    names.set(normalized, key);
+  }
+
+  return {
+    fromValue(value) {
+      const normalized = toSignedBigInt(value, "enum value");
+      if (!values.has(normalized)) {
+        throw new RangeError(`Unknown ${name} value: ${String(value)}`);
+      }
+      return values.get(normalized);
+    },
+    isDefined(value) {
+      return values.has(toSignedBigInt(value, "enum value"));
+    },
+    getName(value) {
+      return names.get(toSignedBigInt(value, "enum value"));
+    },
+    values() {
+      return Array.from(values.values());
+    }
+  };
+}
