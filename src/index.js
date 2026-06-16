@@ -3,6 +3,15 @@ export const WIRE_TYPE = Object.freeze({
   LENGTH_DELIMITED: 2
 });
 
+export const BLOCK_KIND = Object.freeze({
+  PACKED_VARINT: 1,
+  PACKED_ZIGZAG: 2,
+  DELTA_VARINT: 3,
+  BOOL_BITSET: 4,
+  STRING_LIST: 5,
+  COLUMN_LIST: 6
+});
+
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
@@ -201,6 +210,55 @@ export class ByteMsgWriter {
     return this.writeRaw(bytes);
   }
 
+  writePackedVarints(values) {
+    const items = Array.isArray(values) ? values : [];
+    this.writeVarint(items.length);
+    for (const value of items) {
+      this.writeVarint(value);
+    }
+    return this;
+  }
+
+  writeDeltaVarints(values) {
+    const items = Array.isArray(values) ? values : [];
+    this.writeVarint(items.length);
+    if (items.length === 0) return this;
+    let previous = toUnsignedBigInt(items[0]);
+    this.writeVarint(previous);
+    for (let index = 1; index < items.length; index += 1) {
+      const current = toUnsignedBigInt(items[index]);
+      this.writeZigZag(current - previous);
+      previous = current;
+    }
+    return this;
+  }
+
+  writeBoolBitset(values) {
+    const items = Array.isArray(values) ? values : [];
+    this.writeVarint(items.length);
+    let current = 0;
+    for (let index = 0; index < items.length; index += 1) {
+      if (items[index]) current |= 1 << (index & 7);
+      if ((index & 7) === 7) {
+        this.writeRaw(Uint8Array.of(current));
+        current = 0;
+      }
+    }
+    if ((items.length & 7) !== 0) {
+      this.writeRaw(Uint8Array.of(current));
+    }
+    return this;
+  }
+
+  writeStringList(values) {
+    const items = Array.isArray(values) ? values : [];
+    this.writeVarint(items.length);
+    for (const value of items) {
+      this.writeString(value);
+    }
+    return this;
+  }
+
   writeFieldHeader(tag, wireType) {
     return this.writeRaw(encodeFieldHeader(tag, wireType));
   }
@@ -351,6 +409,58 @@ export class ByteMsgReader {
 
   readString() {
     return decodeUtf8(this.readBytes());
+  }
+
+  readPackedVarints() {
+    const count = this.readVarintNumber();
+    const values = [];
+    for (let index = 0; index < count; index += 1) {
+      values.push(this.readVarint());
+    }
+    return values;
+  }
+
+  readPackedVarintNumbers() {
+    return this.readPackedVarints().map((value) => bigIntToSafeNumber(value, "packed varint"));
+  }
+
+  readDeltaVarints() {
+    const count = this.readVarintNumber();
+    const values = [];
+    if (count === 0) return values;
+    let current = this.readVarint();
+    values.push(current);
+    for (let index = 1; index < count; index += 1) {
+      current += zigzagDecode(this.readVarint());
+      values.push(current);
+    }
+    return values;
+  }
+
+  readDeltaVarintNumbers() {
+    return this.readDeltaVarints().map((value) => bigIntToSafeNumber(value, "delta varint"));
+  }
+
+  readBoolBitset() {
+    const count = this.readVarintNumber();
+    const values = new Array(count);
+    for (let index = 0; index < count; index += 8) {
+      const current = this.readByte();
+      const limit = Math.min(8, count - index);
+      for (let bit = 0; bit < limit; bit += 1) {
+        values[index + bit] = (current & (1 << bit)) !== 0;
+      }
+    }
+    return values;
+  }
+
+  readStringList() {
+    const count = this.readVarintNumber();
+    const values = [];
+    for (let index = 0; index < count; index += 1) {
+      values.push(this.readString());
+    }
+    return values;
   }
 
   readFieldHeader() {

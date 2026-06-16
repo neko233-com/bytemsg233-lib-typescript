@@ -3,6 +3,15 @@ export declare const WIRE_TYPE: Readonly<{
   LENGTH_DELIMITED: 2;
 }>;
 
+export declare const BLOCK_KIND: Readonly<{
+  PACKED_VARINT: 1;
+  PACKED_ZIGZAG: 2;
+  DELTA_VARINT: 3;
+  BOOL_BITSET: 4;
+  STRING_LIST: 5;
+  COLUMN_LIST: 6;
+}>;
+
 export type ByteMsgInt = number | bigint;
 export type ByteMsgBinaryInput = Uint8Array | ArrayBuffer | ArrayBufferView;
 
@@ -30,6 +39,10 @@ export declare class ByteMsgWriter {
   writeEnum(value: ByteMsgInt): this;
   writeString(value: string): this;
   writeBytes(value: ByteMsgBinaryInput): this;
+  writePackedVarints(values: ByteMsgInt[]): this;
+  writeDeltaVarints(values: ByteMsgInt[]): this;
+  writeBoolBitset(values: boolean[]): this;
+  writeStringList(values: string[]): this;
   writeFieldHeader(tag: number, wireType: number): this;
   writeVarintField(tag: number, value: ByteMsgInt): this;
   writeUintField(tag: number, value: ByteMsgInt): this;
@@ -64,6 +77,12 @@ export declare class ByteMsgReader {
   readBool(): boolean;
   readBytes(): Uint8Array;
   readString(): string;
+  readPackedVarints(): bigint[];
+  readPackedVarintNumbers(): number[];
+  readDeltaVarints(): bigint[];
+  readDeltaVarintNumbers(): number[];
+  readBoolBitset(): boolean[];
+  readStringList(): string[];
   readFieldHeader(): {
     tag: number;
     wireType: number;
