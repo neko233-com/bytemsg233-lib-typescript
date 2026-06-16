@@ -1,6 +1,6 @@
 {
   "name": "bytemsg233-lib-typescript",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "TypeScript/JavaScript runtime for bytemsg233 with .d.ts support for web and frontend integration.",
   "type": "module",
   "main": "./src/index.js",

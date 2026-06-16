@@ -17,6 +17,12 @@
 npm install github:neko233-com/bytemsg233-lib-typescript
 ```
 
+也可以不依赖 npm 发布，直接从主仓库复制 runtime 到项目：
+
+```bash
+bytemsg233 install-lib typescript --to ./vendor/bytemsg233
+```
+
 后续发布到 npm 后可以直接：
 
 ```bash
