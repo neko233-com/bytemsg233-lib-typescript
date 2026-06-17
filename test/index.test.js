@@ -6,9 +6,12 @@ import {
   ByteMsgReader,
   ByteMsgWriter,
   WIRE_TYPE,
+  assertProtocolCompatible,
   createEnumCodec,
+  decodeProtocolHello,
   decodeVarint,
   encodeFieldHeader,
+  encodeProtocolHello,
   encodeVarint,
   zigzagDecode,
   zigzagEncode
@@ -36,10 +39,14 @@ test("field header helper", () => {
 
 test("writer and reader message flow", () => {
   const writer = new ByteMsgWriter();
+  writer.writeFieldHeader(99, WIRE_TYPE.VARINT).writeVarint(9001);
   writer.writeUintField(1, 123);
+  writer.writeFieldHeader(100, WIRE_TYPE.LENGTH_DELIMITED).writeString("future");
   writer.writeStringField(2, "Hero");
   writer.writeEnumField(3, 2);
+  writer.writeFieldHeader(101, WIRE_TYPE.FIXED32).writeFixed32(0x12345678);
   writer.writeListField(4, ["a", "b"], (nested, value) => nested.writeString(value));
+  writer.writeFieldHeader(102, WIRE_TYPE.FIXED64).writeFixed64(0x0102030405060708n);
   writer.writeMapField(5, { hp: "99" }, (nested, key) => nested.writeString(String(key)), (nested, value) => nested.writeString(value));
 
   const reader = new ByteMsgReader(writer.finish());
@@ -119,4 +126,13 @@ test("enum codec restores enum values ergonomically", () => {
   assert.equal(codec.isDefined(9), false);
   assert.equal(codec.getName(2), "Dead");
   assert.deepEqual(codec.values(), [0, 1, 2]);
+});
+
+test("protocol hello roundtrip", () => {
+  const local = { version: 7, fingerprint: 0xabcn, minCompatible: 6 };
+  const remote = decodeProtocolHello(encodeProtocolHello(local));
+  assert.equal(remote.version, 7n);
+  assert.equal(remote.fingerprint, 0xabcn);
+  assert.equal(remote.minCompatible, 6n);
+  assertProtocolCompatible(local, remote);
 });

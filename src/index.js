@@ -1,6 +1,8 @@
 export const WIRE_TYPE = Object.freeze({
   VARINT: 0,
-  LENGTH_DELIMITED: 2
+  FIXED64: 1,
+  LENGTH_DELIMITED: 2,
+  FIXED32: 5
 });
 
 export const BLOCK_KIND = Object.freeze({
@@ -155,6 +157,52 @@ export function concatBytes(...parts) {
   return output;
 }
 
+export function encodeProtocolHello(hello) {
+  const writer = new ByteMsgWriter();
+  writer.writeVarintField(1, hello?.version ?? 0);
+  writer.writeVarintField(2, hello?.fingerprint ?? 0);
+  writer.writeVarintField(3, hello?.minCompatible ?? 0);
+  return writer.finish();
+}
+
+export function decodeProtocolHello(value) {
+  const reader = new ByteMsgReader(value);
+  const hello = { version: 0n, fingerprint: 0n, minCompatible: 0n };
+  while (!reader.eof()) {
+    const { tag, wireType } = reader.readFieldHeader();
+    switch (tag) {
+      case 1:
+        hello.version = reader.readVarint();
+        break;
+      case 2:
+        hello.fingerprint = reader.readVarint();
+        break;
+      case 3:
+        hello.minCompatible = reader.readVarint();
+        break;
+      default:
+        reader.skipField(wireType);
+        break;
+    }
+  }
+  return hello;
+}
+
+export function assertProtocolCompatible(local, remote) {
+  const localFingerprint = toUnsignedBigInt(local?.fingerprint ?? 0, "local.fingerprint");
+  const remoteFingerprint = toUnsignedBigInt(remote?.fingerprint ?? 0, "remote.fingerprint");
+  if (localFingerprint !== 0n && remoteFingerprint !== 0n && localFingerprint !== remoteFingerprint) {
+    throw new RangeError("ByteMsg233 protocol fingerprint mismatch.");
+  }
+  const localVersion = toUnsignedBigInt(local?.version ?? 0, "local.version");
+  const remoteVersion = toUnsignedBigInt(remote?.version ?? 0, "remote.version");
+  const localMin = toUnsignedBigInt(local?.minCompatible ?? 0, "local.minCompatible");
+  const remoteMin = toUnsignedBigInt(remote?.minCompatible ?? 0, "remote.minCompatible");
+  if (remoteVersion < localMin || localVersion < remoteMin) {
+    throw new RangeError("ByteMsg233 protocol version mismatch.");
+  }
+}
+
 export class ByteMsgWriter {
   constructor() {
     this.reset();
@@ -207,6 +255,28 @@ export class ByteMsgWriter {
   writeBytes(value) {
     const bytes = ensureUint8Array(value, "value");
     this.writeVarint(bytes.length);
+    return this.writeRaw(bytes);
+  }
+
+  writeFixed32(value) {
+    if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+      throw new RangeError("fixed32 value must be a uint32.");
+    }
+    const bytes = new Uint8Array(4);
+    new DataView(bytes.buffer).setUint32(0, value, true);
+    return this.writeRaw(bytes);
+  }
+
+  writeFixed64(value) {
+    let current = toUnsignedBigInt(value, "fixed64");
+    const bytes = new Uint8Array(8);
+    for (let index = 0; index < 8; index += 1) {
+      bytes[index] = Number(current & 0xffn);
+      current >>= 8n;
+    }
+    if (current !== 0n) {
+      throw new RangeError("fixed64 value must fit in 64 bits.");
+    }
     return this.writeRaw(bytes);
   }
 
@@ -397,18 +467,43 @@ export class ByteMsgReader {
   }
 
   readBytes() {
+    return this.readBytesView().slice();
+  }
+
+  readBytesView() {
     const length = this.readVarintNumber();
     const end = this._offset + length;
     if (end > this._bytes.length) {
       throw new RangeError("Unexpected end of buffer while reading bytes.");
     }
-    const value = this._bytes.slice(this._offset, end);
+    const value = this._bytes.subarray(this._offset, end);
     this._offset = end;
     return value;
   }
 
   readString() {
-    return decodeUtf8(this.readBytes());
+    return decodeUtf8(this.readBytesView());
+  }
+
+  readFixed32() {
+    if (this.remaining() < 4) {
+      throw new RangeError("Unexpected end of buffer while reading fixed32.");
+    }
+    const value = new DataView(this._bytes.buffer, this._bytes.byteOffset + this._offset, 4).getUint32(0, true);
+    this._offset += 4;
+    return value;
+  }
+
+  readFixed64() {
+    if (this.remaining() < 8) {
+      throw new RangeError("Unexpected end of buffer while reading fixed64.");
+    }
+    let value = 0n;
+    for (let index = 0; index < 8; index += 1) {
+      value |= BigInt(this._bytes[this._offset + index]) << BigInt(index * 8);
+    }
+    this._offset += 8;
+    return value;
   }
 
   readPackedVarints() {
@@ -505,8 +600,14 @@ export class ByteMsgReader {
       case WIRE_TYPE.VARINT:
         this.readVarint();
         return this;
+      case WIRE_TYPE.FIXED64:
+        this.readFixed64();
+        return this;
       case WIRE_TYPE.LENGTH_DELIMITED:
-        this.readBytes();
+        this.readBytesView();
+        return this;
+      case WIRE_TYPE.FIXED32:
+        this.readFixed32();
         return this;
       default:
         throw new RangeError(`Unsupported wire type: ${wireType}`);

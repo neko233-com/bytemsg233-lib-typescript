@@ -1,6 +1,8 @@
 export declare const WIRE_TYPE: Readonly<{
   VARINT: 0;
+  FIXED64: 1;
   LENGTH_DELIMITED: 2;
+  FIXED32: 5;
 }>;
 
 export declare const BLOCK_KIND: Readonly<{
@@ -27,6 +29,20 @@ export declare function zigzagDecode(value: ByteMsgInt): bigint;
 export declare function encodeFieldHeader(tag: number, wireType: number): Uint8Array;
 export declare function concatBytes(...parts: Array<ByteMsgBinaryInput | ByteMsgBinaryInput[] | null | undefined>): Uint8Array;
 
+export interface ByteMsgProtocolHello {
+  version: ByteMsgInt;
+  fingerprint: ByteMsgInt;
+  minCompatible: ByteMsgInt;
+}
+
+export declare function encodeProtocolHello(hello: Partial<ByteMsgProtocolHello>): Uint8Array;
+export declare function decodeProtocolHello(value: ByteMsgBinaryInput): {
+  version: bigint;
+  fingerprint: bigint;
+  minCompatible: bigint;
+};
+export declare function assertProtocolCompatible(local: Partial<ByteMsgProtocolHello>, remote: Partial<ByteMsgProtocolHello>): void;
+
 export declare class ByteMsgWriter {
   constructor();
   get length(): number;
@@ -39,6 +55,8 @@ export declare class ByteMsgWriter {
   writeEnum(value: ByteMsgInt): this;
   writeString(value: string): this;
   writeBytes(value: ByteMsgBinaryInput): this;
+  writeFixed32(value: number): this;
+  writeFixed64(value: ByteMsgInt): this;
   writePackedVarints(values: ByteMsgInt[]): this;
   writeDeltaVarints(values: ByteMsgInt[]): this;
   writeBoolBitset(values: boolean[]): this;
@@ -76,7 +94,10 @@ export declare class ByteMsgReader {
   readZigZagNumber(): number;
   readBool(): boolean;
   readBytes(): Uint8Array;
+  readBytesView(): Uint8Array;
   readString(): string;
+  readFixed32(): number;
+  readFixed64(): bigint;
   readPackedVarints(): bigint[];
   readPackedVarintNumbers(): number[];
   readDeltaVarints(): bigint[];
