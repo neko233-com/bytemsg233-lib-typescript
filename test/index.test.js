@@ -129,10 +129,9 @@ test("enum codec restores enum values ergonomically", () => {
 });
 
 test("protocol hello roundtrip", () => {
-  const local = { version: 7, fingerprint: 0xabcn, minCompatible: 6 };
+  const local = { version: 7, minCompatible: 6 };
   const remote = decodeProtocolHello(encodeProtocolHello(local));
   assert.equal(remote.version, 7n);
-  assert.equal(remote.fingerprint, 0xabcn);
   assert.equal(remote.minCompatible, 6n);
   assertProtocolCompatible(local, remote);
 });

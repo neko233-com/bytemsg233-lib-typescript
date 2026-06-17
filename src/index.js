@@ -160,14 +160,13 @@ export function concatBytes(...parts) {
 export function encodeProtocolHello(hello) {
   const writer = new ByteMsgWriter();
   writer.writeVarintField(1, hello?.version ?? 0);
-  writer.writeVarintField(2, hello?.fingerprint ?? 0);
-  writer.writeVarintField(3, hello?.minCompatible ?? 0);
+  writer.writeVarintField(2, hello?.minCompatible ?? 0);
   return writer.finish();
 }
 
 export function decodeProtocolHello(value) {
   const reader = new ByteMsgReader(value);
-  const hello = { version: 0n, fingerprint: 0n, minCompatible: 0n };
+  const hello = { version: 0n, minCompatible: 0n };
   while (!reader.eof()) {
     const { tag, wireType } = reader.readFieldHeader();
     switch (tag) {
@@ -175,9 +174,6 @@ export function decodeProtocolHello(value) {
         hello.version = reader.readVarint();
         break;
       case 2:
-        hello.fingerprint = reader.readVarint();
-        break;
-      case 3:
         hello.minCompatible = reader.readVarint();
         break;
       default:
@@ -189,11 +185,6 @@ export function decodeProtocolHello(value) {
 }
 
 export function assertProtocolCompatible(local, remote) {
-  const localFingerprint = toUnsignedBigInt(local?.fingerprint ?? 0, "local.fingerprint");
-  const remoteFingerprint = toUnsignedBigInt(remote?.fingerprint ?? 0, "remote.fingerprint");
-  if (localFingerprint !== 0n && remoteFingerprint !== 0n && localFingerprint !== remoteFingerprint) {
-    throw new RangeError("ByteMsg233 protocol fingerprint mismatch.");
-  }
   const localVersion = toUnsignedBigInt(local?.version ?? 0, "local.version");
   const remoteVersion = toUnsignedBigInt(remote?.version ?? 0, "remote.version");
   const localMin = toUnsignedBigInt(local?.minCompatible ?? 0, "local.minCompatible");

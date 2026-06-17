@@ -31,14 +31,12 @@ export declare function concatBytes(...parts: Array<ByteMsgBinaryInput | ByteMsg
 
 export interface ByteMsgProtocolHello {
   version: ByteMsgInt;
-  fingerprint: ByteMsgInt;
   minCompatible: ByteMsgInt;
 }
 
 export declare function encodeProtocolHello(hello: Partial<ByteMsgProtocolHello>): Uint8Array;
 export declare function decodeProtocolHello(value: ByteMsgBinaryInput): {
   version: bigint;
-  fingerprint: bigint;
   minCompatible: bigint;
 };
 export declare function assertProtocolCompatible(local: Partial<ByteMsgProtocolHello>, remote: Partial<ByteMsgProtocolHello>): void;
